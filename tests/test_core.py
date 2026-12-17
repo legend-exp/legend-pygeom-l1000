@@ -81,6 +81,40 @@ def test_read_back(tmp_path):
     gdml.Reader(gdml_file_detailed)
 
 
+def _fnv1a_name_hash(name: str | bytes, fold: bool) -> int:
+    """FNV-1a name hash, as used by remage for process and volume names.
+
+    Copied from ``remage.utils.fnv1a_name_hash`` (remage is not available in the CI). This
+    has to be kept in sync with the hash used by remage for volume names in output tables.
+
+    With ``fold=False``, the full 32-bit hash is returned, cast to a signed 32-bit integer
+    (as stored in the remage output); otherwise it is xor-folded down to 16 bit.
+    """
+    bs = name.encode("utf-8") if isinstance(name, str) else name
+
+    hash_value = 0x811C9DC5
+    for b in bs:
+        hash_value ^= b
+        hash_value = (hash_value * 0x01000193) & 0xFFFFFFFF
+
+    if not fold:
+        return hash_value - (1 << 32) if hash_value & 0x80000000 else hash_value
+    # xor-fold down to 16 bit.
+    return (hash_value >> 16) ^ (hash_value & 0xFFFF)
+
+
+def test_volume_name_hashes_unique():
+    from pygeoml1000 import core
+
+    reg = core.construct()
+    hashes: dict[int, list[str]] = {}
+    for name in reg.physicalVolumeDict:
+        hashes.setdefault(_fnv1a_name_hash(name, fold=False), []).append(name)
+
+    collisions = {f"{h & 0xFFFFFFFF:#010x}": names for h, names in hashes.items() if len(names) > 1}
+    assert not collisions, f"FNV-1a hash collisions between volume names: {collisions}"
+
+
 def test_material_store():
     # replacing material properties is _not_ a core functionality of this package, but
     # we have to make sure that replaced material properties from the optics package are
